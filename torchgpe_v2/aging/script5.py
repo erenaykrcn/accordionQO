@@ -192,7 +192,7 @@ from torchgpe_v2.bec2D.cross_polarized_cavity import (
 # Parameters
 # ============================================================
 
-monitor_every, monitor_every_th = (200, 200)
+monitor_every, monitor_every_th = (500, 500)
 #monitor_every, monitor_every_th = (100000, 100000)
 
 temperature1 = args.temperature1
