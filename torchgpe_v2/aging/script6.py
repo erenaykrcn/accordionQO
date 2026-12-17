@@ -177,7 +177,29 @@ parser.add_argument("--live_xlim", type=float, nargs=2, default=None,
                          "Editable in the window. Implies --live_alpha. "
                          "Default: full trace.")
 
+# ------------------------------------------------------------
+# Live vortex count + density / phase window (see live_vortex.py)
+# ------------------------------------------------------------
+parser.add_argument("--live_vortex", action="store_true",
+                    help="Show density, phase and the vortex count in a "
+                         "window while the script runs.")
+parser.add_argument("--live_mask", type=float, nargs=2, default=None,
+                    metavar=("LX", "LY"),
+                    help="Size (um) of the centred region where vortices are "
+                         "counted. Default: 65%% of the current box length in "
+                         "both directions (follows the compression). Editable "
+                         "in the window. Implies --live_vortex.")
+parser.add_argument("--live_vortex_every", type=float, default=0.1,
+                    help="Time between snapshots sent to the vortex window "
+                         "(ms). Default 0.1.")
+parser.add_argument("--live_vortex_sigma", type=float, default=0.39,
+                    help="Smoothing width (um) applied before counting, so "
+                         "the lattice is not counted. Default 0.39 (one site).")
+
 args = parser.parse_args()
+
+if args.live_mask is not None:
+    args.live_vortex = True
 
 if args.live_xlim is not None:
     args.live_alpha = True
@@ -220,6 +242,7 @@ from torchgpe.utils import parse_config
 from utils import save_quench_run
 
 from live_alpha import LiveAlpha
+from live_vortex import LiveVortex
 
 from torchgpe.bec2D.potentials import (
     Contact,
@@ -375,17 +398,41 @@ if args.live_alpha:
         ),
     )
 
+live_v = None
+if args.live_vortex:
+    live_v = LiveVortex(
+        np.linspace(-grid_size / 2, grid_size / 2, int(N_grid)) * 1e6,
+        mask=args.live_mask,
+        every_ms=args.live_vortex_every,
+        sigma_um=args.live_vortex_sigma,
+        title=(
+            f"T {temperature1:g} -> {temperature2:g}, N {N_particles1}, "
+            f"VP {VP:g}, gamma {gamma:g}, a_s {a_s:g}, seed {seed}"
+        ),
+    )
+
 
 # ============================================================
 # Utility functions
 # ============================================================
 
-def live_tap(cavity, t_offset):
-    """Cavity to pass as monitor_cavity: also feeds the live window, if on."""
-    return cavity if live is None else live.tap(cavity, t_offset)
+def live_tap(cavity, t_offset, box_length_of_t=None):
+    """Cavity to pass as monitor_cavity: also feeds the live windows, if on.
+
+    box_length_of_t(t) (m, t within this propagation) sets the default
+    vortex-counting mask.
+    """
+    if live is not None:
+        cavity = live.tap(cavity, t_offset)
+    if live_v is not None:
+        cavity = live_v.tap(cavity, t_offset, box_length_of_t
+                            or (lambda t: box_length))
+    return cavity
 
 
 def live_stage_done(stage):
+    if live_v is not None:
+        live_v.flush()
     if live is None:
         return
     live.flush()
@@ -1129,7 +1176,8 @@ def qTemp_SO(
             gamma1=(gamma1 if args.loss_in_SO else 0.0),
             light_cavity=(cavity1 if gamma1_auto and args.loss_in_SO else None),
             scatter_loss_fraction=scatter_loss_fraction,
-            monitor_cavity=live_tap(cavity1, t_offset=-t_delay_temp1),
+            monitor_cavity=live_tap(cavity1, t_offset=-t_delay_temp1,
+                                    box_length_of_t=lambda t: box_length),
             monitor_every=monitor_every,
         )
 
@@ -1308,7 +1356,11 @@ def qTemp_SO(
         gamma1=gamma1,
         light_cavity=(cavity2 if gamma1_auto else None),
         scatter_loss_fraction=scatter_loss_fraction,
-        monitor_cavity=live_tap(cavity2, t_offset=0.0),
+        monitor_cavity=live_tap(
+            cavity2, t_offset=0.0,
+            box_length_of_t=lambda t: L_of_t(
+                t, box_length, final_length, T_ramp_trap,
+                t_delay_trap_ramp=0)),
         monitor_every=monitor_every,
     )
 
