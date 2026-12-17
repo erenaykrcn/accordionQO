@@ -242,7 +242,7 @@ def propagate_sgpe_loss(
         # 6. monitoring
         if monitor_cavity is not None:
             if step % monitor_every == 0:
-                states.append(psi.clone())
+                states.append(psi.detach().cpu().clone())
 
             t_now = (step + 1) * dt_SI
             alpha_now = monitor_cavity.get_alpha(gas.psi, time=t_now)

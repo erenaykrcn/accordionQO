@@ -156,7 +156,25 @@ parser.add_argument("--seed", type=int, default=None,
                          "without loss on the same noise realization).")
 parser.add_argument("--output_dir", type=str, default="results")
 
+# ------------------------------------------------------------
+# Live |alpha|^2 window (see live_alpha.py)
+# ------------------------------------------------------------
+parser.add_argument("--live_alpha", action="store_true",
+                    help="Plot |alpha(t)|^2 in a window while the script runs.")
+parser.add_argument("--live_xlim", type=float, nargs=2, default=None,
+                    metavar=("T0", "T1"),
+                    help="Time slice (ms since the quench; the SO stage is at "
+                         "t < 0) the live window zooms into. Once the run "
+                         "passes T1 the slice moves along at constant width. "
+                         "Editable in the window. Implies --live_alpha. "
+                         "Default: full trace.")
+
 args = parser.parse_args()
+
+if args.live_xlim is not None:
+    args.live_alpha = True
+    if args.live_xlim[1] <= args.live_xlim[0]:
+        parser.error("--live_xlim needs T0 < T1.")
 
 init_state = None
 if args.init_state is not None:
@@ -192,6 +210,8 @@ from thermal import (
 from torchgpe.utils import parse_config
 
 from utils import save_quench_run
+
+from live_alpha import LiveAlpha
 
 from torchgpe.bec2D.potentials import (
     Contact,
@@ -327,10 +347,37 @@ contact2 = Contact(a_s=a_s2)
 
 _process = psutil.Process(os.getpid())
 
+live = None
+if args.live_alpha:
+    live = LiveAlpha(
+        xlim=args.live_xlim,
+        title=(
+            f"T {temperature1:g} -> {temperature2:g}, N {N_particles1}, "
+            f"VP {VP:g}, gamma {gamma:g}, a_s {a_s:g}, seed {seed}"
+        ),
+    )
+
 
 # ============================================================
 # Utility functions
 # ============================================================
+
+def live_tap(cavity, t_offset):
+    """Cavity to pass as monitor_cavity: also feeds the live window, if on."""
+    return cavity if live is None else live.tap(cavity, t_offset)
+
+
+def live_stage_done(stage):
+    if live is None:
+        return
+    live.flush()
+    if live.n_recorded == 0:
+        print(
+            f"[LIVE] No alpha received during {stage}: the propagator did not "
+            f"call monitor_cavity.get_alpha(psi, time=...).",
+            flush=True,
+        )
+
 
 def print_mem(label):
     rss = _process.memory_info().rss / 1024**3
@@ -906,6 +953,13 @@ def qTemp_SO(
             "Delta_tilde": cached_SO.get("Delta_tilde", None),
         }
 
+        if live is not None:
+            live.add_trace(
+                res1["times"],
+                res1["alpha"],
+                t_offset=-t_delay_temp1,
+            )
+
         print(
             "[SO] Cached SO state loaded.",
             flush=True,
@@ -1054,9 +1108,11 @@ def qTemp_SO(
             projector=P1,
             K3_2D=(K3_2D if args.loss_in_SO else 0.0),
             gamma1=(gamma1 if args.loss_in_SO else 0.0),
-            monitor_cavity=cavity1,
+            monitor_cavity=live_tap(cavity1, t_offset=-t_delay_temp1),
             monitor_every=monitor_every,
         )
+
+        live_stage_done("the SO stage")
 
 
         # ----------------------------------------------------
@@ -1227,9 +1283,11 @@ def qTemp_SO(
         projector=P1,
         K3_2D=K3_2D,
         gamma1=gamma1,
-        monitor_cavity=cavity2,
+        monitor_cavity=live_tap(cavity2, t_offset=0.0),
         monitor_every=monitor_every,
     )
+
+    live_stage_done("the quench")
 
 
     print_mem(
