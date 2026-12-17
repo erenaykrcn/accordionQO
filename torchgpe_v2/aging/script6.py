@@ -146,8 +146,16 @@ parser.add_argument("--K3", type=float, default=0.0,
                     help="Three-body loss coefficient (m^6/s). 0 = off.")
 parser.add_argument("--l_z", type=float, default=100e-9,
                     help="Axial oscillator length (m) used to reduce K3 to 2D.")
-parser.add_argument("--gamma1", type=float, default=0.0,
-                    help="One-body loss rate (1/s). 0 = off.")
+parser.add_argument("--gamma1", default="auto",
+                    type=lambda v: "auto" if v == "auto" else float(v),
+                    help="One-body loss rate. 'auto' (default): local photon "
+                         "scattering rate of the pump + cavity light, computed "
+                         "at every step from VP, detunings and alpha(t). "
+                         "A number: constant rate (1/s). 0 = off.")
+parser.add_argument("--scatter_loss_fraction", type=float, default=1.0,
+                    help="Atoms lost per scattered photon (0 to 1), used with "
+                         "--gamma1 auto. 1 = every scattering event is a loss "
+                         "(upper bound).")
 parser.add_argument("--loss_in_SO", action="store_true",
                     help="Also apply losses during the SO preparation stage "
                          "(default: losses only after the quench).")
@@ -306,12 +314,18 @@ detuning = cavity_detuning
 imaginary_steps = 500
 
 K3_2D = three_body_2d_coefficient(args.K3, args.l_z) if args.K3 > 0 else 0.0
-gamma1 = args.gamma1
-loss_active = K3_2D > 0 or gamma1 > 0
+gamma1_auto = args.gamma1 == "auto"
+gamma1 = 0.0 if gamma1_auto else args.gamma1  # constant part
+scatter_loss_fraction = args.scatter_loss_fraction
+loss_active = K3_2D > 0 or gamma1 > 0 or gamma1_auto
 
+gamma1_text = (
+    f"auto (photon scattering x {scatter_loss_fraction:g})"
+    if gamma1_auto else f"{gamma1:g} 1/s"
+)
 print(
     f"[LOSS] K3 = {args.K3:g} m^6/s, l_z = {args.l_z*1e9:g} nm "
-    f"-> K3_2D = {K3_2D:.3e} m^4/s; gamma1 = {gamma1:g} 1/s; "
+    f"-> K3_2D = {K3_2D:.3e} m^4/s; gamma1 = {gamma1_text}; "
     f"in SO stage: {args.loss_in_SO and loss_active}",
     flush=True,
 )
@@ -324,7 +338,11 @@ def loss_tag():
     tag = ""
     if args.K3 > 0:
         tag += f"K3{args.K3:g}_lz{args.l_z*1e9:g}nm_"
-    if gamma1 > 0:
+    if gamma1_auto:
+        tag += "G1auto_"
+        if scatter_loss_fraction != 1:
+            tag += f"f{scatter_loss_fraction:g}_"
+    elif gamma1 > 0:
         tag += f"G1{gamma1:g}_"
     return tag
 
@@ -951,6 +969,7 @@ def qTemp_SO(
             "N": cached_SO.get("N", None),
             "order": cached_SO.get("order", None),
             "Delta_tilde": cached_SO.get("Delta_tilde", None),
+            "gamma1_t": cached_SO.get("gamma1_t", None),
         }
 
         if live is not None:
@@ -1108,6 +1127,8 @@ def qTemp_SO(
             projector=P1,
             K3_2D=(K3_2D if args.loss_in_SO else 0.0),
             gamma1=(gamma1 if args.loss_in_SO else 0.0),
+            light_cavity=(cavity1 if gamma1_auto and args.loss_in_SO else None),
+            scatter_loss_fraction=scatter_loss_fraction,
             monitor_cavity=live_tap(cavity1, t_offset=-t_delay_temp1),
             monitor_every=monitor_every,
         )
@@ -1163,9 +1184,11 @@ def qTemp_SO(
             "N": res1.get("N", None),
             "order": res1.get("order", None),
             "Delta_tilde": res1.get("Delta_tilde", None),
+            "gamma1_t": res1.get("gamma1_t", None),
             "K3": args.K3 if args.loss_in_SO else 0.0,
             "l_z": args.l_z,
-            "gamma1": gamma1 if args.loss_in_SO else 0.0,
+            "gamma1": args.gamma1 if args.loss_in_SO else 0.0,
+            "scatter_loss_fraction": scatter_loss_fraction,
             "a_s": a_s,
             "N_grid": N_grid,
             "cavity_detuning": cavity_detuning,
@@ -1283,11 +1306,19 @@ def qTemp_SO(
         projector=P1,
         K3_2D=K3_2D,
         gamma1=gamma1,
+        light_cavity=(cavity2 if gamma1_auto else None),
+        scatter_loss_fraction=scatter_loss_fraction,
         monitor_cavity=live_tap(cavity2, t_offset=0.0),
         monitor_every=monitor_every,
     )
 
     live_stage_done("the quench")
+
+    print(
+        f"[LOSS] After the quench: mean gamma1 = {res2['gamma1_t'].mean():.3g} 1/s, "
+        f"final N = {res2['N'][-1]:.1f}",
+        flush=True,
+    )
 
 
     print_mem(
@@ -1382,7 +1413,9 @@ save_path = save_quench_run(
         K3=args.K3,
         l_z=args.l_z,
         K3_2D=K3_2D,
-        gamma1=gamma1,
+        gamma1=float(res2["gamma1_t"].mean()),  # time average after the quench
+        gamma1_mode="auto" if gamma1_auto else "fixed",
+        scatter_loss_fraction=scatter_loss_fraction,
         loss_in_SO=bool(args.loss_in_SO),
         a_s2=a_s2,
         box_length=box_length,
@@ -1406,7 +1439,7 @@ import h5py
 with h5py.File(save_path, "a") as h5file:
     monitor = h5file.create_group("monitor")
     for stage, res in (("pump_ramp", res1), ("post_quench", res2)):
-        for key in ("N", "order", "Delta_tilde"):
+        for key in ("N", "order", "Delta_tilde", "gamma1_t"):
             value = res.get(key, None)
             if value is None:
                 continue
@@ -1423,6 +1456,7 @@ with h5py.File(save_path, "a") as h5file:
     monitor.attrs["N"] = "physical atom number after every time step"
     monitor.attrs["order"] = "Theta = sum |psi|^2 f dx dy (scales with N/N0)"
     monitor.attrs["Delta_tilde"] = "shifted cavity detuning (Hz), Delta_c - U0 N <cos^2>"
+    monitor.attrs["gamma1_t"] = "density-averaged one-body loss rate (1/s)"
 
 
 print(

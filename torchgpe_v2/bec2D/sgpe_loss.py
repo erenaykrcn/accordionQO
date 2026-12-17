@@ -26,6 +26,16 @@ refers to psi_phys = sqrt(N0) psi.
 
 Three-body rate for a quasi-2D gas with a harmonic-oscillator axial ground
 state of width l_z:   K3_2D = K3 / (sqrt(3) * pi * l_z^2).
+
+One-body loss from the pump and cavity light (light_cavity given): the rate is
+local and follows the instantaneous light field,
+
+    gamma1(r, t) = gamma1 + scatter_loss_fraction * Gamma_sc(r, t)
+    Gamma_sc(r, t) = Gamma_D2 / |Delta_a| * |V_light(r, t)| / hbar
+
+where V_light is the cavity potential (pump + cavity + interference), which is
+proportional to the total intensity. Valid for |Delta_a| >> Gamma_D2 and far
+below saturation; D1 is neglected, as in the potential itself.
 """
 
 from __future__ import annotations
@@ -47,6 +57,22 @@ def three_body_2d_coefficient(K3, l_z):
     return K3 / (math.sqrt(3.0) * math.pi * l_z**2)
 
 
+# 87Rb D2 natural linewidth (rad/s)
+GAMMA_D2 = 2 * math.pi * 6.0666e6
+
+
+def photon_scattering_rate(cavity, gas, psi, time):
+    """Local photon scattering rate per atom (1/s) in the pump + cavity light.
+
+    cavity must already be prepared (on_propagation_begin called).
+    """
+    V_light = cavity.potential_function(*gas.coordinates, psi, time)
+    return (
+        GAMMA_D2 / abs(cavity._atomic_detuning)
+        * float(gas.adim_pulse) * torch.abs(V_light)
+    )
+
+
 @torch.no_grad()
 def propagate_sgpe_loss(
     gas,
@@ -62,6 +88,8 @@ def propagate_sgpe_loss(
     monitor_cavity=None,
     monitor_every=10,
     leave_progress_bar=False,
+    light_cavity=None,
+    scatter_loss_fraction=1.0,
 ):
     """
     Args:
@@ -74,15 +102,19 @@ def propagate_sgpe_loss(
         potentials: TorchGPE potentials.
         projector: momentum-space projector (same as bilayer_v5).
         K3_2D: 2D three-body loss coefficient (m^4/s).
-        gamma1: one-body loss rate (1/s).
+        gamma1: constant one-body loss rate (1/s).
         monitor_cavity: cavity potential; alpha, Theta, Delta_tilde recorded every step.
         monitor_every: store psi every this many steps.
+        light_cavity: cavity potential (must also be in potentials). If given, the
+            photon scattering rate of its light is added to gamma1.
+        scatter_loss_fraction: atoms lost per scattered photon (0 to 1).
 
     Returns dict with keys
         gas, times, alpha, states  (same meaning as bilayer_v5)
         N          : physical atom number after every step
         order      : Theta(t) = sum |psi|^2 f dx dy (complex, per cavity mode)
         Delta_tilde: dispersively shifted cavity detuning (Hz)
+        gamma1_t   : density-averaged one-body loss rate (1/s) at every step
     """
     potentials = [] if potentials is None else potentials
 
@@ -96,6 +128,8 @@ def propagate_sgpe_loss(
         raise ValueError("final_time and time_step must be positive.")
     if gamma < 0 or temperature < 0 or K3_2D < 0 or gamma1 < 0:
         raise ValueError("gamma, temperature, K3_2D, gamma1 must be non-negative.")
+    if not 0 <= scatter_loss_fraction <= 1:
+        raise ValueError("scatter_loss_fraction must be between 0 and 1.")
     if getattr(gas, "normalize_on_assignment", False):
         raise ValueError("gas must have normalize_on_assignment=False, "
                          "otherwise every assignment undoes the losses.")
@@ -191,22 +225,33 @@ def propagate_sgpe_loss(
     def normalize(p, target):
         return p * torch.sqrt(target / norm_of(p).real.clamp_min(1e-30))
 
-    loss_on = K3_2D > 0 or gamma1 > 0
+    light_loss = light_cavity is not None and scatter_loss_fraction > 0
+    loss_on = K3_2D > 0 or gamma1 > 0 or light_loss
     one_body_factor = math.exp(-0.5 * gamma1 * dt_SI)
     # physical 2D density (m^-2) = density_scale * |psi|^2
     density_scale = N0 / l0**2
 
-    def loss_step(p):
+    def loss_step(p, time_SI):
+        """Returns (psi after losses, density-averaged one-body rate in 1/s)."""
         factor = one_body_factor
+        rate_mean = gamma1
+        if light_loss:
+            rate = scatter_loss_fraction * photon_scattering_rate(
+                light_cavity, gas, p, time_SI
+            )
+            factor = factor * torch.exp(-0.5 * rate * dt_SI)
+            density = torch.abs(p) ** 2
+            rate_mean = gamma1 + float((rate * density).sum() / density.sum())
         if K3_2D > 0:
             n = density_scale * torch.abs(p) ** 2
             factor = factor * (1.0 + 2.0 * K3_2D * n**2 * dt_SI) ** (-0.25)
-        return p * factor
+        return p * factor, rate_mean
 
     norm_target = norm_of(psi)
 
     states, times, alphas = [], [], []
-    N_t, order_t, Dtilde_t = [], [], []
+    N_t, order_t, Dtilde_t, gamma1_t = [], [], [], []
+    gamma1_now = 0.0
 
     for step in trange(n_steps, leave=leave_progress_bar, desc="SGPE + loss"):
         time_SI = step * dt_SI
@@ -231,8 +276,9 @@ def propagate_sgpe_loss(
 
         # 5. physical losses: the only thing allowed to change N
         if loss_on:
-            psi = loss_step(psi)
+            psi, gamma1_now = loss_step(psi, time_mid_SI)
             norm_target = norm_of(psi)
+        gamma1_t.append(gamma1_now)
 
         gas.psi = psi
 
@@ -256,7 +302,7 @@ def propagate_sgpe_loss(
 
         if step % 1000 == 0:
             print(f"[SGPE+loss] step {step}/{n_steps}, t={time_SI*1e3:.2f} ms, "
-                  f"N={N_t[-1]:.1f}", flush=True)
+                  f"N={N_t[-1]:.1f}, gamma1={gamma1_now:.3g} 1/s", flush=True)
 
     for pot in potentials:
         if hasattr(pot, "on_propagation_end"):
@@ -270,4 +316,5 @@ def propagate_sgpe_loss(
         "N": np.asarray(N_t),
         "order": torch.stack(order_t).numpy() if order_t else np.array([]),
         "Delta_tilde": np.asarray(Dtilde_t),
+        "gamma1_t": np.asarray(gamma1_t),
     }
