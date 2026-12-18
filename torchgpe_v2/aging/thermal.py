@@ -250,6 +250,20 @@ def get_BEC(
     return bec, psi_final
 
 
+# Momentum cutoff of the c-field projector, in 1/um. None: the default of
+# make_momentum_projector, 0.7 x the grid's Nyquist wavenumber, which makes
+# the number of thermal modes (and so the results) depend on the grid.
+# Set it (e.g. from script6 --k_cut) to keep the cutoff fixed across grids.
+K_CUT_UM = None
+
+
+def k_cut_adim(gas):
+    """K_CUT_UM in the gas's dimensionless units (None if not set)."""
+    if K_CUT_UM is None:
+        return None
+    return K_CUT_UM * 1e6 * gas.adim_length
+
+
 def make_bilayer(
     psi1,
     psi2,
@@ -296,8 +310,8 @@ def make_bilayer(
         ),
     ]
 
-    projector1 = make_momentum_projector(gas1)
-    projector2 = make_momentum_projector(gas2)
+    projector1 = make_momentum_projector(gas1, k_cut=k_cut_adim(gas1))
+    projector2 = make_momentum_projector(gas2, k_cut=k_cut_adim(gas2))
 
     return (
         bilayer,

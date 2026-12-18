@@ -159,6 +159,13 @@ parser.add_argument("--scatter_loss_fraction", type=float, default=1.0,
 parser.add_argument("--loss_in_SO", action="store_true",
                     help="Also apply losses during the SO preparation stage "
                          "(default: losses only after the quench).")
+parser.add_argument("--k_cut", type=float, default=None,
+                    help="Momentum cutoff (1/um) of the c-field projector. "
+                         "Default: 0.7 x the grid's Nyquist wavenumber, which "
+                         "changes with grid_size/N_grid (41 um / 300 points: "
+                         "16.0 /um). Fix it to compare grids. Lattice momenta: "
+                         "k_L = 8.06, sqrt(2) k_L = 11.4, 2 k_L = 16.1, "
+                         "2 sqrt(2) k_L = 22.8 /um.")
 parser.add_argument("--seed", type=int, default=None,
                     help="Fix the noise seed (e.g. to compare runs with and "
                          "without loss on the same noise realization).")
@@ -229,6 +236,7 @@ if args.init_state is not None:
 # Imports from project
 # ============================================================
 
+import thermal
 from thermal import (
     get_thermal_state,
     make_bilayer,
@@ -352,6 +360,21 @@ print(
     f"in SO stage: {args.loss_in_SO and loss_active}",
     flush=True,
 )
+
+
+thermal.K_CUT_UM = args.k_cut
+_k_nyq = np.pi / (args.grid_size * 1e6 / (args.N_grid - 1))
+print(
+    f"[CUTOFF] projector k_cut = "
+    + (f"{args.k_cut:g} /um (set)" if args.k_cut is not None
+       else f"{0.7 * _k_nyq:.3g} /um (0.7 x Nyquist {_k_nyq:.3g} /um)"),
+    flush=True,
+)
+
+
+def kcut_tag():
+    """Filename tag for a fixed projector cutoff ('' for the default)."""
+    return "" if args.k_cut is None else f"kc{args.k_cut:g}_"
 
 
 def loss_tag():
@@ -673,6 +696,7 @@ def get_or_make_thermal_state(
 
     cache_path = cache_dir / (
         f"thermal_"
+        f"{kcut_tag()}"
         f"T{temperature:g}_"
         f"N{N_particles}_"
         f"gamma{gamma:g}_"
@@ -795,6 +819,7 @@ def get_SO_cache_path(
         f"SO_"
         f"{pump_tag()}"
         f"{loss_tag() if args.loss_in_SO else ''}"
+        f"{kcut_tag()}"
         f"T{temp1:g}_"
         f"N{N_particles}_"
         f"gamma{gamma:g}_"
@@ -1442,7 +1467,7 @@ save_path = save_quench_run(
 
     a_s=a_s,
 
-    prefix=f"Temp_Quench_{pump_tag()}{loss_tag()}T1_{temperature1:g}_",
+    prefix=f"Temp_Quench_{pump_tag()}{loss_tag()}{kcut_tag()}T1_{temperature1:g}_",
 
     extra_attrs=dict(
         pump_scheme=pump_scheme,
@@ -1462,6 +1487,8 @@ save_path = save_quench_run(
         vector_shift_ratio=args.vector_shift_ratio,
         temperature1=temperature1,
         seed=seed,
+        k_cut=(np.nan if args.k_cut is None else args.k_cut),
+        k_cut_default=0.7 * _k_nyq,
         K3=args.K3,
         l_z=args.l_z,
         K3_2D=K3_2D,
