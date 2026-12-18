@@ -4,3 +4,4 @@ torchgpe_v2/aging/results_trimmed/
 torchgpe_v2/aging/thermal_states/
 torchgpe_v2/aging/results_to_delete
 *.py[cod]
+torchgpe_v2/aging/SO_states/
