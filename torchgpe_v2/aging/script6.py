@@ -41,6 +41,13 @@ parser.add_argument("--thermalization_time", type=float, required=True)
 
 parser.add_argument("--gamma", type=float, required=True)
 parser.add_argument("--VP", type=float, default=15)
+parser.add_argument("--VP_end", type=float, default=None,
+                    help="Ramp the pump linearly from VP (at the quench) to "
+                         "VP_end over --T_VP_ramp, then hold. Compensates the "
+                         "threshold rising as atoms are lost. Default: no ramp.")
+parser.add_argument("--T_VP_ramp", type=float, default=None,
+                    help="Duration (s) of the VP -> VP_end ramp after the "
+                         "quench. Default: the whole post-quench time.")
 
 parser.add_argument("--enable_temperature", type=str2bool, default=True)
 
@@ -526,6 +533,15 @@ def lattice_ramp(
 
 def lattice_static(t, VP=4):
     return VP
+
+
+def lattice_linear(t, VP=4, VP_end=4, T_ramp=1e-3):
+    """Linear VP -> VP_end over T_ramp, then hold (t from the quench)."""
+    if t is None or t <= 0:
+        return VP
+    if t >= T_ramp:
+        return VP_end
+    return VP + (VP_end - VP) * t / T_ramp
 
 
 
@@ -1306,10 +1322,18 @@ def qTemp_SO(
     # Lattice is now fixed at VP.
     # ========================================================
 
-    lattice_static_ = lambda t: lattice_static(
-        t,
-        VP=VP,
-    )
+    if args.VP_end is None:
+        lattice_static_ = lambda t: lattice_static(
+            t,
+            VP=VP,
+        )
+    else:
+        T_VP = args.T_VP_ramp or (final_time - t_delay_temp1)
+        lattice_static_ = lambda t: lattice_linear(
+            t, VP=VP, VP_end=args.VP_end, T_ramp=T_VP,
+        )
+        print(f"[QUENCH] VP ramp {VP:g} -> {args.VP_end:g} over "
+              f"{T_VP*1e3:g} ms", flush=True)
 
 
     cavity2 = make_cavity(lattice_static_)
@@ -1467,7 +1491,10 @@ save_path = save_quench_run(
 
     a_s=a_s,
 
-    prefix=f"Temp_Quench_{pump_tag()}{loss_tag()}{kcut_tag()}T1_{temperature1:g}_",
+    prefix=(f"Temp_Quench_{pump_tag()}{loss_tag()}"
+            + (f"VPend{args.VP_end:g}_" if args.VP_end is not None else "")
+            + kcut_tag()
+            + f"T1_{temperature1:g}_"),
 
     extra_attrs=dict(
         pump_scheme=pump_scheme,
@@ -1487,8 +1514,11 @@ save_path = save_quench_run(
         vector_shift_ratio=args.vector_shift_ratio,
         temperature1=temperature1,
         seed=seed,
+        VP_end=(np.nan if args.VP_end is None else args.VP_end),
         k_cut=(np.nan if args.k_cut is None else args.k_cut),
         k_cut_default=0.7 * _k_nyq,
+        T_VP_ramp=(np.nan if args.VP_end is None
+                   else (args.T_VP_ramp or (final_time - t_delay_temp1))),
         K3=args.K3,
         l_z=args.l_z,
         K3_2D=K3_2D,
