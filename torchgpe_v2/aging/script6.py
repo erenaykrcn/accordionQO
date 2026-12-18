@@ -40,6 +40,11 @@ parser.add_argument("--grid_size", type=float, default=20e-6)
 parser.add_argument("--thermalization_time", type=float, required=True)
 
 parser.add_argument("--gamma", type=float, required=True)
+parser.add_argument("--gamma_quench", type=float, default=None,
+                    help="SGPE damping after the quench (compression and "
+                         "hold). Default: same as --gamma. --gamma still sets "
+                         "the thermal and SO preparation stages, so caches "
+                         "are shared between gamma_quench values.")
 parser.add_argument("--VP", type=float, default=15)
 parser.add_argument("--VP_end", type=float, default=None,
                     help="Ramp the pump linearly from VP (at the quench) to "
@@ -297,6 +302,7 @@ grid_size = args.grid_size
 thermalization_time = args.thermalization_time
 
 gamma = args.gamma
+gamma_quench = gamma if args.gamma_quench is None else args.gamma_quench
 VP = float(args.VP)
 
 enable_temperature = args.enable_temperature
@@ -1379,7 +1385,8 @@ def qTemp_SO(
 
 
     print(
-        f"[QUENCH] Starting T = {temp1:g} -> {temp2:g}",
+        f"[QUENCH] Starting T = {temp1:g} -> {temp2:g}, "
+        f"gamma = {gamma_quench:g}",
         flush=True,
     )
 
@@ -1393,7 +1400,7 @@ def qTemp_SO(
         final_time=final_time - t_delay_temp1,
         time_step=dt,
         temperature=(temp2 if enable_temperature else 0),
-        gamma=(gamma if enable_temperature else 0),
+        gamma=(gamma_quench if enable_temperature else 0),
         chemical_potential=mu2,
         potentials=[
             trap_dyn,
@@ -1494,6 +1501,7 @@ save_path = save_quench_run(
     prefix=(f"Temp_Quench_{pump_tag()}{loss_tag()}"
             + (f"VPend{args.VP_end:g}_" if args.VP_end is not None else "")
             + kcut_tag()
+            + (f"gq{gamma_quench:g}_" if args.gamma_quench is not None else "")
             + f"T1_{temperature1:g}_"),
 
     extra_attrs=dict(
@@ -1516,6 +1524,7 @@ save_path = save_quench_run(
         seed=seed,
         VP_end=(np.nan if args.VP_end is None else args.VP_end),
         k_cut=(np.nan if args.k_cut is None else args.k_cut),
+        gamma_quench=gamma_quench,  # damping after the quench (gamma: prep)
         k_cut_default=0.7 * _k_nyq,
         T_VP_ramp=(np.nan if args.VP_end is None
                    else (args.T_VP_ramp or (final_time - t_delay_temp1))),
