@@ -45,6 +45,10 @@ parser.add_argument("--gamma_quench", type=float, default=None,
                          "hold). Default: same as --gamma. --gamma still sets "
                          "the thermal and SO preparation stages, so caches "
                          "are shared between gamma_quench values.")
+parser.add_argument("--gamma_thermal", type=float, default=None,
+                    help="SGPE damping of the thermalization stage only, "
+                         "e.g. 0.1 to reuse the thermal state cached by a "
+                         "--gamma 0.1 run. Default: same as --gamma.")
 parser.add_argument("--VP", type=float, default=15)
 parser.add_argument("--VP_end", type=float, default=None,
                     help="Ramp the pump linearly from VP (at the quench) to "
@@ -303,6 +307,7 @@ thermalization_time = args.thermalization_time
 
 gamma = args.gamma
 gamma_quench = gamma if args.gamma_quench is None else args.gamma_quench
+gamma_thermal = gamma if args.gamma_thermal is None else args.gamma_thermal
 VP = float(args.VP)
 
 enable_temperature = args.enable_temperature
@@ -811,6 +816,11 @@ def get_or_make_thermal_state(
 # SO cache path
 # ============================================================
 
+def gamma_thermal_tag():
+    """Filename tag if the thermal state used another damping ('' if not)."""
+    return "" if gamma_thermal == gamma else f"gth{gamma_thermal:g}_"
+
+
 def get_SO_cache_path(
     temp1,
     N_particles,
@@ -842,6 +852,7 @@ def get_SO_cache_path(
         f"{pump_tag()}"
         f"{loss_tag() if args.loss_in_SO else ''}"
         f"{kcut_tag()}"
+        f"{gamma_thermal_tag()}"
         f"T{temp1:g}_"
         f"N{N_particles}_"
         f"gamma{gamma:g}_"
@@ -1129,7 +1140,7 @@ def qTemp_SO(
 
                 N_particles=N_particles,
 
-                gamma=gamma,
+                gamma=gamma_thermal,
 
                 thermalization_time=thermalization_time,
 
@@ -1501,6 +1512,7 @@ save_path = save_quench_run(
     prefix=(f"Temp_Quench_{pump_tag()}{loss_tag()}"
             + (f"VPend{args.VP_end:g}_" if args.VP_end is not None else "")
             + kcut_tag()
+            + gamma_thermal_tag()
             + (f"gq{gamma_quench:g}_" if args.gamma_quench is not None else "")
             + f"T1_{temperature1:g}_"),
 
@@ -1525,6 +1537,7 @@ save_path = save_quench_run(
         VP_end=(np.nan if args.VP_end is None else args.VP_end),
         k_cut=(np.nan if args.k_cut is None else args.k_cut),
         gamma_quench=gamma_quench,  # damping after the quench (gamma: prep)
+        gamma_thermal=gamma_thermal,  # damping of the thermalization stage
         k_cut_default=0.7 * _k_nyq,
         T_VP_ramp=(np.nan if args.VP_end is None
                    else (args.T_VP_ramp or (final_time - t_delay_temp1))),
