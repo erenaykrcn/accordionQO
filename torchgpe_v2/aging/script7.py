@@ -50,6 +50,7 @@ for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS",
 
 import h5py
 import numpy as np
+import psutil
 import torch
 
 torch.set_num_threads(1)
@@ -456,6 +457,14 @@ high_path = cache_dir / (
     f"f{args.scatter_loss_fraction:g}_se{args.save_every:g}.pt")
 
 
+_process = psutil.Process(os.getpid())
+
+
+def print_mem(label):
+    rss = _process.memory_info().rss / 1024**3
+    print(f"[MEM] {label}: {rss:.3f} GB", flush=True)
+
+
 def cached(path, make):
     if path.exists() and not args.recompute:
         print(f"[CACHE] Loading {path}", flush=True)
@@ -478,7 +487,9 @@ def make_thermal():
 
 
 def make_high():
+    print_mem("before thermal")
     state = cached(thermal_path, make_thermal)
+    print_mem("after thermal")
     print(f"[2/3] Pump up to {args.VP_high:g} Er and hold", flush=True)
     res = propagate(state, t_prep, pump_up, args.gamma, seed, -t_prep)
     res.pop("gas")
@@ -491,6 +502,7 @@ def make_high():
 
 loaded = high_path.exists() and not args.recompute
 res1 = cached(high_path, make_high)
+print_mem("after pump up")
 if loaded and live is not None:
     live.add_trace(res1["times"], res1["alpha"], t_offset=-t_prep)
     live.flush()
@@ -503,6 +515,7 @@ if args.readout_every:
 else:
     res2 = propagate(res1["final"], t_post, pump_down, gamma_hold, seed + 1,
                      0.0)
+print_mem("after hold")
 res2["states"].append(res2["final"])
 res2["state_times"] = np.append(res2["state_times"],
                                 len(res2["N"]) * args.time_step)
@@ -511,6 +524,7 @@ vortices = {"pump_ramp": count_vortices(res1["states"]),
             "post_quench": count_vortices(res2["states"])}
 coherences = {"pump_ramp": coherence(res1["states"]),
               "post_quench": coherence(res2["states"])}
+print_mem("after vortex count")
 if args.no_states:   # keep only the last state of each stage
     res1 = {**res1, "states": res1["states"][-1:]}
     res2 = {**res2, "states": res2["states"][-1:]}
@@ -578,6 +592,8 @@ with h5py.File(save_path, "a") as f:
 # ============================================================
 # Summary
 # ============================================================
+
+print_mem("after save")
 
 a2 = np.abs(np.asarray(res2["alpha"])).reshape(len(res2["alpha"]), -1) ** 2
 a2 = a2.sum(1)
