@@ -109,8 +109,13 @@ add("--cavity_angle_deg", type=float, default=0.0)
 
 # SGPE
 add("--gamma", type=float, required=True, help="Damping.")
+add("--gamma_high", type=float, default=None,
+    help="Damping (and noise) during the pump ramp up and the VP_high hold. "
+         "None: same as --gamma. 0: closed (projected GPE) evolution from "
+         "the thermal state on.")
 add("--gamma_hold", type=float, default=None,
-    help="Damping from the ramp down on. None: same as --gamma.")
+    help="Damping from the ramp down on. None: same as --gamma. 0: closed "
+         "(projected GPE) evolution after the quench.")
 add("--thermalization_time", type=float, default=10e-3)
 add("--time_step", type=float, default=1e-6)
 add("--grid_size", type=float, required=True, help="Grid side (m).")
@@ -154,6 +159,15 @@ add("--save_every", type=float, default=0.5,
 add("--output_dir", default="results7")
 add("--cache_dir", default="cache7")
 add("--recompute", action="store_true", help="Ignore cached states.")
+add("--thermal_seed", type=int, default=None,
+    help="Use the thermal state of this seed (same settings otherwise) from "
+         "--cache_dir; it is made once if missing. The later stages still "
+         "use --seed. Default: --seed.")
+add("--thermal_state", default=None,
+    help="Start from this thermal state (.pt file holding the state tensor, "
+         "e.g. from cache7/ or script6's thermal cache) instead of "
+         "thermalizing. Its grid must match --N_grid; its atom number, "
+         "temperature and trap are whatever it was made with.")
 add("--no_states", action="store_true",
     help="Do not store the states in the output file, only the last one of "
          "each stage. Vortices and coherence are still counted every "
@@ -223,6 +237,7 @@ from torchgpe_v2.bec2D.sgpe_loss import (propagate_sgpe_loss,
 thermal.K_CUT_UM = args.k_cut
 seed = args.seed if args.seed is not None else np.random.randint(1_000_000)
 gamma_hold = args.gamma if args.gamma_hold is None else args.gamma_hold
+gamma_high = args.gamma if args.gamma_high is None else args.gamma_high
 monitor_every = max(1, round(args.save_every * 1e-3 / args.time_step))
 t_prep = args.T_ramp_up + args.t_high
 t_post = args.T_ramp_down + args.t_hold
@@ -446,15 +461,23 @@ gas_tag = (f"T{args.temperature:g}_N{args.N_particles}_as{args.a_s:g}_"
            f"g{args.gamma:g}_th{args.thermalization_time*1e3:g}_"
            f"{trap_tag}_"
            f"grid{args.grid_size*1e6:g}x{args.N_grid}_kc{args.k_cut:g}_"
-           f"dt{args.time_step*1e6:g}_s{seed}")
-thermal_path = cache_dir / f"thermal_{gas_tag}.pt"
+           f"dt{args.time_step*1e6:g}")
+thermal_seed = seed if args.thermal_seed is None else args.thermal_seed
+thermal_path = cache_dir / f"thermal_{gas_tag}_s{thermal_seed}.pt"
+gas_tag += f"_s{seed}" + (f"_ts{thermal_seed}" if thermal_seed != seed else "")
+if args.thermal_state:
+    thermal_path = Path(args.thermal_state)
+    if not thermal_path.is_file():
+        sys.exit(f"--thermal_state: no such file {thermal_path}")
+    gas_tag += f"_from-{thermal_path.stem}"   # keeps the high caches apart
 high_path = cache_dir / (
     f"high_{gas_tag}_VP{args.VP_high:g}_{args.T_ramp_up*1e3:g}+"
     f"{args.t_high*1e3:g}ms_Da{args.atomic_detuning/1e9:g}_"
     f"Dc{args.cavity_detuning/1e6:g}_{args.pump_scheme}_"
     f"pa{args.pump_angle_deg:g}_ca{args.cavity_angle_deg:g}_"
     f"K3{args.K3:g}_lz{args.l_z*1e9:g}_G{args.gamma1}_"
-    f"f{args.scatter_loss_fraction:g}_se{args.save_every:g}.pt")
+    f"f{args.scatter_loss_fraction:g}_se{args.save_every:g}"
+    + (f"_gh{gamma_high:g}" if gamma_high != args.gamma else "") + ".pt")
 
 
 _process = psutil.Process(os.getpid())
@@ -470,7 +493,10 @@ def cached(path, make):
         print(f"[CACHE] Loading {path}", flush=True)
         return torch.load(path, map_location="cpu", weights_only=False)
     out = make()
-    torch.save(out, path)
+    # write then rename: parallel jobs never read a half-written file
+    tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
+    torch.save(out, tmp)
+    os.replace(tmp, path)
     print(f"[CACHE] Saved {path}", flush=True)
     return out
 
@@ -482,16 +508,24 @@ def make_thermal():
         grid_size=args.grid_size, N_particles=args.N_particles,
         monitor_cavity=CavityMonitor(make_cavity(0.0)), monitor_every=500,
         gamma=args.gamma, contact_as=args.a_s, N_grid=args.N_grid,
-        trap=trap, seed=seed, imaginary_steps=500, J=0)
+        trap=trap, seed=thermal_seed, imaginary_steps=500, J=0)
     return res["states"][-1].detach().cpu()
 
 
 def make_high():
     print_mem("before thermal")
-    state = cached(thermal_path, make_thermal)
+    if args.thermal_state:
+        print(f"[1/3] Loading thermal state {thermal_path}", flush=True)
+        state = torch.load(thermal_path, map_location="cpu",
+                           weights_only=False)
+        if state.shape[-1] != args.N_grid:
+            sys.exit(f"--thermal_state has a {tuple(state.shape)} grid, "
+                     f"but --N_grid is {args.N_grid}")
+    else:
+        state = cached(thermal_path, make_thermal)
     print_mem("after thermal")
     print(f"[2/3] Pump up to {args.VP_high:g} Er and hold", flush=True)
-    res = propagate(state, t_prep, pump_up, args.gamma, seed, -t_prep)
+    res = propagate(state, t_prep, pump_up, gamma_high, seed, -t_prep)
     res.pop("gas")
     return res
 
@@ -545,6 +579,8 @@ save_path = save_quench_run(
     a_s=args.a_s,
     prefix=f"Pump_Quench_VPlow{args.VP_low:g}_"
     + (f"rate{args.VP_hold_rate:g}_" if args.VP_hold_rate else "")
+    + (f"gh{gamma_high:g}_" if gamma_high != args.gamma else "")
+    + (f"gho{gamma_hold:g}_" if gamma_hold != args.gamma else "")
     + f"{trap_name}_s{seed}"
     + (f"_ro{args.readout_kick:g}" if args.readout_every else ""),
     extra_attrs=dict(
@@ -552,7 +588,7 @@ save_path = save_quench_run(
         T_ramp_up=args.T_ramp_up, t_high=args.t_high,
         T_ramp_down=args.T_ramp_down, t_hold=args.t_hold,
         VP_hold_rate=args.VP_hold_rate,
-        gamma_hold=gamma_hold, trap=args.trap,
+        gamma_hold=gamma_hold, gamma_high=gamma_high, trap=args.trap,
         box_length=(args.box_length or np.nan),
         trap_freq=(args.trap_freq or np.nan), trap_waist=args.trap_waist,
         mask_radius_um=args.mask_radius,
@@ -569,6 +605,7 @@ save_path = save_quench_run(
         readout_time=args.readout_time, readout_window=args.readout_window,
         readout_gamma=args.readout_gamma, detection=args.detection,
         vortex_sigma_um=args.vortex_sigma, mask_fraction=args.mask_fraction,
+        thermal_state=str(args.thermal_state or ""), thermal_seed=thermal_seed,
         states_saved="last only" if args.no_states else "every save_every",
         temperature_unit_nK=5.5815))
 
