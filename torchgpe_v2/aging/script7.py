@@ -83,6 +83,26 @@ add("--trap_waist", type=float, default=30e-6,
 add("--mask_radius", type=float, default=4.5,
     help="Gaussian trap: vortices are counted within this radius (um).")
 add("--wall_height", type=float, default=1000)
+add("--servo_target", type=float, default=None,
+    help="Hold |alpha|^2 / (N / 1e4)^2 at this value by adjusting the pump "
+         "after the ramp down. None: pump follows VP_low / VP_hold_rate.")
+add("--servo_signal", default="light_per_N2",
+    choices=["light_per_N2", "light"],
+    help="'light': feed back on |alpha|^2 alone (what an experiment sees); "
+         "--servo_target is then a photon number.")
+add("--servo_tau", type=float, default=8e-3,
+    help="Response time of the servo (s). Changes much faster than this "
+         "stay in the light, slower ones go into the pump.")
+add("--servo_gain", type=float, default=8.0,
+    help="Assumed d ln(light) / d ln(pump).")
+add("--servo_delay", type=float, default=1e-3,
+    help="Servo starts this long after the end of the ramp down (s).")
+add("--wall_low", type=float, default=None)
+add("--T_wall_down", type=float, default=1e-3)
+add("--t_wall_low", type=float, default=8e-3)
+add("--T_wall_up", type=float, default=2e-3)
+add("--absorb_rate", type=float, default=2e4)
+add("--absorb_start", type=float, default=0.5)
 
 # pump protocol (VP in recoil energies)
 add("--VP_high", type=float, required=True)
@@ -128,6 +148,10 @@ add("--readout_every", type=float, default=0,
     help="Time between readouts (s). 0: no readout.")
 add("--readout_kick", type=float, default=0.4,
     help="Imprinted phase amplitude (rad); kicks a fraction kick^2/4.")
+add("--readout_detuning", default=None,
+    type=lambda v: v if v == "auto" else float(v),
+    help="Pump-cavity detuning during a readout (Hz). 'auto': on the shifted "
+         "cavity resonance, U0 N / 2. None: same as --cavity_detuning.")
 add("--readout_pulse", type=float, default=10e-6, help="Pulse length (s).")
 add("--readout_VP", type=float, default=1.5,
     help="Pump during a readout (below threshold).")
@@ -275,9 +299,10 @@ def pump_hold(t):
     return pump_down(max(t or 0.0, args.T_ramp_down))
 
 
-def make_cavity(depth):
+def make_cavity(depth, detuning=None):
     common = dict(lattice_depth=depth,
-                  cavity_detuning=args.cavity_detuning,
+                  cavity_detuning=(args.cavity_detuning if detuning is None
+                                   else detuning),
                   atomic_detuning=args.atomic_detuning,
                   cavity_decay=150e3,
                   cavity_coupling=1.95e6,
@@ -345,14 +370,73 @@ class KickPulse(LinearPotential):
                              if on else 0.0)
 
 
-def propagate(state, duration, depth, gamma, noise_seed, t_offset, kick=0.0):
+class Servo:
+    """Slow integrator on ln(light / N^2 / target). Acts as the pump depth."""
+
+    def __init__(self, cavity=None):
+        self.u, self.last, self.pump = 0.0, None, []
+
+    def depth(self, t):
+        return pump_down(t) * np.exp(self.u)
+
+    def tap(self, cavity, gas):
+        servo = self
+
+        class Tap:
+            def __getattr__(self, name):
+                return getattr(cavity, name)
+
+            def get_alpha(self, psi, time=None):
+                alpha = cavity.get_alpha(psi, time=time)
+                N = float((psi.abs() ** 2).sum() * gas.dx * gas.dy
+                          ) * gas.N_particles
+                servo.update(time, float((alpha.abs() ** 2).sum()), N)
+                return alpha
+        return Tap()
+
+    def update(self, t, light, N):
+        dt = 0.0 if self.last is None else t - self.last
+        self.last = t
+        if t > args.T_ramp_down + args.servo_delay:
+            n2 = (N / 1e4) ** 2 if args.servo_signal == "light_per_N2" else 1.0
+            e = np.log(max(light, 1e-3) / n2 / args.servo_target)
+            e = min(max(e, -1.0), 1.0)
+            self.u -= dt * e / (args.servo_gain * args.servo_tau)
+        self.pump.append(self.depth(t))
+
+
+def wall_t(t):
+    t = t or 0.0
+    a, b, c = args.T_wall_down, args.t_wall_low, args.T_wall_up
+    H, W = args.wall_height, args.wall_low
+    if t < a: return H * (W / H) ** (t / a)
+    if t < a + b: return W
+    if t < a + b + c: return W * (H / W) ** ((t - a - b) / c)
+    return H
+
+
+def propagate(state, duration, depth, gamma, noise_seed, t_offset, kick=0.0,
+              detuning=None):
     """One stage of the protocol. Returns the result dict of sgpe_loss."""
+    evap = args.wall_low is not None and t_offset >= 0
+    trap = (BoxTrap(box_length=args.box_length, wall_height=lambda t:
+                        wall_t((t or 0.0) + t_offset))
+            if evap else globals()["trap"])
     layer = make_bilayer(state, state, noise_seed, trap=trap,
                          N_grid=args.N_grid, N_particles=args.N_particles,
                          grid_size=args.grid_size)
     gas, projector = layer[0].layer1, layer[3]
-    cavity = make_cavity(depth)
+    servo = (Servo() if args.servo_target is not None and t_offset >= 0
+             and not args.readout_every else None)
+    cavity = make_cavity(servo.depth if servo else depth, detuning)
+    absorber = None
+    if evap:
+        e = args.box_length * 5e5 + args.absorb_start
+        d = torch.maximum(gas.X.abs(), gas.Y.abs()) * gas.adim_length * 1e6 - e
+        absorber = args.absorb_rate * (d / 0.3).clamp(0, 1) ** 2
     monitor = cavity
+    if servo:
+        monitor = servo.tap(cavity, gas)
     if live is not None:
         monitor = live.tap(monitor, t_offset)
     if live_v is not None:
@@ -362,7 +446,7 @@ def propagate(state, duration, depth, gamma, noise_seed, t_offset, kick=0.0):
         temperature=args.temperature, gamma=gamma,
         potentials=[trap, Contact(a_s=args.a_s), cavity]
         + ([KickPulse(cavity, kick, args.readout_pulse)] if kick else []),
-        projector=projector, K3_2D=K3_2D, gamma1=gamma1,
+        projector=projector, K3_2D=K3_2D, gamma1=gamma1, absorber=absorber,
         light_cavity=cavity if gamma1_auto else None,
         scatter_loss_fraction=args.scatter_loss_fraction,
         monitor_cavity=monitor, monitor_every=monitor_every)
@@ -372,6 +456,8 @@ def propagate(state, duration, depth, gamma, noise_seed, t_offset, kick=0.0):
     res["state_times"] = (t_offset + args.time_step * monitor_every
                           * np.arange(len(res["states"])))
     # sgpe_loss stores states at the start of a step: add the final one.
+    if servo:
+        res["pump"] = np.asarray(servo.pump)
     res["final"] = res["gas"].psi.detach().cpu().clone()
     return res
 
@@ -423,9 +509,13 @@ def hold_with_readouts(state):
     for i in range(n):
         t0 = args.T_ramp_down + i * args.readout_every
         start = parts[-1]["final"]
+        det = args.readout_detuning
+        if det == "auto":
+            det = (1.95e6 ** 2 / args.atomic_detuning
+                   * parts[-1]["N"][-1] / 2)
         r = propagate(start, args.readout_time, args.readout_VP,
                       args.readout_gamma, seed + 2 + 2 * i, t0,
-                      kick=args.readout_kick)
+                      kick=args.readout_kick, detuning=det)
         a, b = (round(w / args.time_step) for w in args.readout_window)
         n_photon = np.abs(np.asarray(r["alpha"])).reshape(
             len(r["alpha"]), -1)**2
@@ -508,7 +598,7 @@ def make_thermal():
         grid_size=args.grid_size, N_particles=args.N_particles,
         monitor_cavity=CavityMonitor(make_cavity(0.0)), monitor_every=500,
         gamma=args.gamma, contact_as=args.a_s, N_grid=args.N_grid,
-        trap=trap, seed=thermal_seed, imaginary_steps=500, J=0)
+        trap=trap, seed=thermal_seed, imaginary_steps=2000, J=0)
     return res["states"][-1].detach().cpu()
 
 
@@ -619,6 +709,15 @@ with h5py.File(save_path, "a") as f:
         mon.create_dataset(f"vortices_{stage}", data=vortices[stage])
         mon.create_dataset(f"coherence_{stage}", data=coherences[stage])
     mon.create_dataset("state_times_post_quench", data=res2["state_times"])
+    if "pump" in res2:
+        mon.create_dataset("pump_post_quench", data=res2["pump"],
+                           compression="gzip")
+    for key in ("wall_low", "T_wall_down", "t_wall_low", "T_wall_up",
+                "absorb_rate", "absorb_start", "servo_target", "servo_tau",
+                "servo_gain", "servo_delay", "servo_signal",
+                "readout_detuning"):
+        value = getattr(args, key)
+        f.attrs[key] = np.nan if value is None else value
     if readout is not None:
         for key, value in readout.items():
             f.create_dataset(f"readout/{key}", data=value)

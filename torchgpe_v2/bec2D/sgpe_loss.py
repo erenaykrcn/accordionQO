@@ -90,6 +90,7 @@ def propagate_sgpe_loss(
     leave_progress_bar=False,
     light_cavity=None,
     scatter_loss_fraction=1.0,
+    absorber=None,
 ):
     """
     Args:
@@ -226,7 +227,7 @@ def propagate_sgpe_loss(
         return p * torch.sqrt(target / norm_of(p).real.clamp_min(1e-30))
 
     light_loss = light_cavity is not None and scatter_loss_fraction > 0
-    loss_on = K3_2D > 0 or gamma1 > 0 or light_loss
+    loss_on = K3_2D > 0 or gamma1 > 0 or light_loss or absorber is not None
     one_body_factor = math.exp(-0.5 * gamma1 * dt_SI)
     # physical 2D density (m^-2) = density_scale * |psi|^2
     density_scale = N0 / l0**2
@@ -245,6 +246,8 @@ def propagate_sgpe_loss(
         if K3_2D > 0:
             n = density_scale * torch.abs(p) ** 2
             factor = factor * (1.0 + 2.0 * K3_2D * n**2 * dt_SI) ** (-0.25)
+        if absorber is not None:
+            factor = factor * torch.exp(-0.5 * absorber * dt_SI)
         return p * factor, rate_mean
 
     norm_target = norm_of(psi)
