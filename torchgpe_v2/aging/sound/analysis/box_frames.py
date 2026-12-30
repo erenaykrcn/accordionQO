@@ -42,14 +42,15 @@ def frame(psi):
     ell = rb[below[0]] if len(below) else np.inf
     return nvb, Ei, Ec, ell, prof
 
-GL = sys.argv[3] if len(sys.argv) > 3 else f"{B}/out/L{L}/R{sys.argv[2]}/T20/s*/*.hdf5"; STEP = int(sys.argv[5]) if len(sys.argv) > 5 else 2
-P = sorted(glob.glob(GL)); rows = []; profs = []; T = None
-for p in P:
-    with h5py.File(p) as f:
-        if f["states/post_quench"].shape[0] < 10: continue
-        S = f["states/post_quench"]; tv = f["monitor/state_times_post_quench"][:] * 1e3 - R
-        keep = np.flatnonzero(tv >= -0.01)[::STEP]          # every 0.2 ms from the ramp end
-        out = [frame(S[i]) for i in keep]
-    T = tv[keep]; rows.append([o[:4] for o in out]); profs.append([o[4] for o in out]); print(p.split("/")[-2], flush=True)
-rows = np.array(rows, float)
-np.savez(sys.argv[4] if len(sys.argv) > 4 else f"{B}/frames_L{L}_R{sys.argv[2]}.npz", t=T, nv=rows[..., 0], Ei=rows[..., 1], Ec=rows[..., 2], ell=rows[..., 3], prof=np.array(profs), rb=rb)
+if __name__ == "__main__":
+    GL = sys.argv[3] if len(sys.argv) > 3 else f"{B}/out/L{L}/R{sys.argv[2]}/T20/s*/*.hdf5"; STEP = int(sys.argv[5]) if len(sys.argv) > 5 else 2
+    P = sorted(glob.glob(GL)); rows = []; profs = []; T = None
+    for p in P:
+        with h5py.File(p) as f:
+            if f["states/post_quench"].shape[0] < 10: continue
+            S = f["states/post_quench"]; tv = f["monitor/state_times_post_quench"][:] * 1e3 - R
+            keep = np.flatnonzero(tv >= -0.01)[::STEP]          # every 0.2 ms from the ramp end
+            out = [frame(S[i]) for i in keep]
+        T = tv[keep]; rows.append([o[:4] for o in out]); profs.append([o[4] for o in out]); print(p.split("/")[-2], flush=True)
+    rows = np.array(rows, float)
+    np.savez(sys.argv[4] if len(sys.argv) > 4 else f"{B}/frames_L{L}_R{sys.argv[2]}.npz", t=T, nv=rows[..., 0], Ei=rows[..., 1], Ec=rows[..., 2], ell=rows[..., 3], prof=np.array(profs), rb=rb)
