@@ -1,0 +1,13 @@
+theta from 4-8 ms; runs left at 4 / 6 / 8 ms
+k160 true      theta  1.27 +- 0.18   [100, 64, 42]   rho(true) +1.00
+k160 step      theta  1.45 +- 0.13   [177, 104, 50]   rho(true) +0.26
+k160 stepfloor theta  1.19 +- 0.16   [98, 64, 33]   rho(true) +0.21
+k150 true      theta  1.47 +- 0.19   [97, 61, 31]   rho(true) +1.00
+k150 step      theta  2.74 +- 0.23   [171, 59, 21]   rho(true) +0.60
+k150 stepfloor theta  2.32 +- 0.35   [56, 24, 9]   rho(true) +0.41
+k130 true      theta  1.70 +- 0.22   [92, 46, 21]   rho(true) +1.00
+k130 step      theta  3.63 +- 0.27   [163, 43, 9]   rho(true) +0.51
+k130 stepfloor theta  2.69 +- 0.48   [31, 10, 4]   rho(true) +0.28
+k100 true      theta  2.38 +- 0.28   [102, 41, 16]   rho(true) +1.00
+k100 step      theta  5.62 +- 0.48   [112, 15, 1]   rho(true) +0.31
+k100 stepfloor theta  4.22 +- 1.79   [11, 2, 0]   rho(true) +0.08

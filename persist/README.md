@@ -113,6 +113,7 @@ Runs are deterministic for a given seed. On the original machine, this folder re
 | `null_check.py COND` | Are late steps real? Checks vortex-free runs and removes the common drift |
 | `persist_kappa.py COND` | Persistence for 11 light criteria and the truth. `COND = long` uses `runs/long` |
 | `persist_plot.py` | θ comparison, `persistence.png` and `persistence_loglog.png` |
+| `persist_light.py` | Light version of the κ comparison (same pump), with the true curves behind it: `persistence_light.png`, `persist_light.txt`. In the 10 ms runs it exaggerates the κ dependence of θ |
 | `pilot_check.py COND …` | Summary of pilot runs; `pilot150` is compared with the reference run |
 
 ## Method
