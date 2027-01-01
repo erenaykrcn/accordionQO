@@ -1,0 +1,13 @@
+k150: 200 runs, 11.8 ms, 77 vortex-free after 3.5 ms
+  med1      settled at start   0% never   0% mean  7.22 sd 1.77 | theta [3-8] 0.44+-0.09  [4-8] 0.92+-0.10  [3-6] 0.29+-0.07 | rho(true) +0.35 | vortex-free runs settling after 5 ms  87% | rms power 0.181 exp 0.141
+  med1_7pc  settled at start   0% never   0% mean  6.61 sd 1.85 | theta [3-8] 0.67+-0.12  [4-8] 1.38+-0.12  [3-6] 0.50+-0.10 | rho(true) +0.27 | vortex-free runs settling after 5 ms  73% | rms power 0.249 exp 0.183
+  clean1    settled at start   0% never   0% mean  7.26 sd 1.59 | theta [3-8] 0.67+-0.10  [4-8] 0.82+-0.09  [3-6] 0.41+-0.08 | rho(true) +0.43 | vortex-free runs settling after 5 ms  88% | rms power 0.163 exp 0.127
+  clean.5   settled at start   0% never   0% mean  6.75 sd 1.50 | theta [3-8] 0.68+-0.16  [4-8] 1.18+-0.12  [3-6] 0.43+-0.12 | rho(true) +0.41 | vortex-free runs settling after 5 ms  79% | rms power 0.336 exp 0.277
+  avg1      settled at start   0% never   0% mean  6.86 sd 1.65 | theta [3-8] 0.80+-0.12  [4-8] 1.21+-0.12  [3-6] 0.55+-0.12 | rho(true) +0.54 | vortex-free runs settling after 5 ms  77% | rms power 0.199 exp 0.144
+  floor1    settled at start   3% never   0% mean  6.41 sd 2.25 | theta [3-8] 0.79+-0.08  [4-8] 1.11+-0.12  [3-6] 0.65+-0.08 | rho(true) +0.17 | vortex-free runs settling after 5 ms  65% | rms power 0.099 exp 0.060
+  reach1    settled at start   0% never   0% mean  7.95 sd 1.87 | theta [3-8] 0.54+-0.08  [4-8] 0.54+-0.08  [3-6] 0.28+-0.07 | rho(true) +0.50 | vortex-free runs settling after 5 ms  91% | rms power 0.120 exp 0.096
+  reach3    settled at start   0% never   6% mean  8.92 sd 1.64 | theta [3-8] 0.30+-0.07  [4-8] 0.30+-0.08  [3-6] 0.12+-0.06 | rho(true) +0.43 | vortex-free runs settling after 5 ms  97% | rms power 0.062 exp 0.054
+  reachfl   settled at start   0% never   0% mean  4.72 sd 2.32 | theta [3-8] 1.24+-0.14  [4-8] 1.56+-0.21  [3-6] 1.07+-0.13 | rho(true) +0.11 | vortex-free runs settling after 5 ms  23% | rms power 0.080 exp 0.040
+  step      settled at start   0% never   0% mean  5.57 sd 1.64 | theta [3-8] 1.80+-0.14  [4-8] 2.74+-0.21  [3-6] 1.47+-0.13 | rho(true) +0.60 | vortex-free runs settling after 5 ms  31% | rms power 0.293 exp 0.166
+  stepfloor settled at start  58% never   0% mean  3.67 sd 1.84 | theta [3-8] 2.03+-0.22  [4-8] 2.32+-0.35  [3-6] 1.83+-0.26 | rho(true) +0.41 | vortex-free runs settling after 5 ms   1% | rms power 0.105 exp 0.049
+  true      settled at start  20% never   0% mean  4.83 sd 2.59 | theta [3-8] 1.32+-0.14  [4-8] 1.47+-0.17  [3-6] 1.23+-0.15 | rho(true) +1.00 | vortex-free runs settling after 5 ms   0% | rms power 0.077 exp 0.046
