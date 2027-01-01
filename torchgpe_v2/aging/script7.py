@@ -122,6 +122,8 @@ add("--VP_hold_rate", type=float, default=0.0,
 # cavity
 add("--atomic_detuning", type=float, default=90e9)
 add("--cavity_detuning", type=float, default=0.1e6)
+add("--cavity_decay", type=float, default=150e3,
+    help="Cavity field decay rate kappa / 2pi (Hz).")
 add("--pump_scheme", default="lin_perp_lin",
     choices=["standing_wave", "lin_perp_lin"])
 add("--pump_angle_deg", type=float, default=90.0)
@@ -304,7 +306,7 @@ def make_cavity(depth, detuning=None):
                   cavity_detuning=(args.cavity_detuning if detuning is None
                                    else detuning),
                   atomic_detuning=args.atomic_detuning,
-                  cavity_decay=150e3,
+                  cavity_decay=args.cavity_decay,
                   cavity_coupling=1.95e6,
                   cavity_angle=np.deg2rad(args.cavity_angle_deg),
                   pump_angle=np.deg2rad(args.pump_angle_deg))
@@ -521,7 +523,7 @@ def hold_with_readouts(state):
             len(r["alpha"]), -1)**2
         # photons leaving the cavity per second: 2 kappa |alpha|^2
         counts = (n_photon.sum(1)[a:b].sum() * args.time_step
-                  * 4 * np.pi * 150e3 * args.detection)
+                  * 4 * np.pi * args.cavity_decay * args.detection)
         rows.append((t0, counts, count_vortices([start])[0],
                      coherence([start])[0], r["N"][0]))
         parts += [r, propagate(r["final"], args.readout_every
@@ -567,7 +569,9 @@ high_path = cache_dir / (
     f"pa{args.pump_angle_deg:g}_ca{args.cavity_angle_deg:g}_"
     f"K3{args.K3:g}_lz{args.l_z*1e9:g}_G{args.gamma1}_"
     f"f{args.scatter_loss_fraction:g}_se{args.save_every:g}"
-    + (f"_gh{gamma_high:g}" if gamma_high != args.gamma else "") + ".pt")
+    + (f"_gh{gamma_high:g}" if gamma_high != args.gamma else "")
+    + (f"_kap{args.cavity_decay/1e3:g}" if args.cavity_decay != 150e3 else "")
+    + ".pt")
 
 
 _process = psutil.Process(os.getpid())
@@ -671,6 +675,7 @@ save_path = save_quench_run(
     + (f"rate{args.VP_hold_rate:g}_" if args.VP_hold_rate else "")
     + (f"gh{gamma_high:g}_" if gamma_high != args.gamma else "")
     + (f"gho{gamma_hold:g}_" if gamma_hold != args.gamma else "")
+    + (f"kap{args.cavity_decay/1e3:g}_" if args.cavity_decay != 150e3 else "")
     + f"{trap_name}_s{seed}"
     + (f"_ro{args.readout_kick:g}" if args.readout_every else ""),
     extra_attrs=dict(
@@ -687,7 +692,8 @@ save_path = save_quench_run(
         gamma1_mode="auto" if gamma1_auto else "fixed",
         scatter_loss_fraction=args.scatter_loss_fraction, k_cut=args.k_cut,
         atomic_detuning=args.atomic_detuning,
-        cavity_detuning=args.cavity_detuning, pump_scheme=args.pump_scheme,
+        cavity_detuning=args.cavity_detuning, cavity_decay=args.cavity_decay,
+        pump_scheme=args.pump_scheme,
         pump_angle_deg=args.pump_angle_deg,
         cavity_angle_deg=args.cavity_angle_deg, save_every_ms=args.save_every,
         readout_every=args.readout_every, readout_kick=args.readout_kick,

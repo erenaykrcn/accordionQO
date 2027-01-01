@@ -1,0 +1,3 @@
+k100: 200 runs, mean light 4-5 ms 78.6 -> 9.5-10.5 ms 77.3; vortex-free runs only 78.0 -> 77.1 (67 runs)
+   notebook light           : runs with a step 94%, last step 4.43 sd 0.94 ms, within 0.5 ms of a true loss 35%; vortex-free runs with a step after 4.5 ms: 16%
+   minus mean of other runs : runs with a step 8%, last step 4.62 sd 1.09 ms, within 0.5 ms of a true loss 27%; vortex-free runs with a step after 4.5 ms: 0%
